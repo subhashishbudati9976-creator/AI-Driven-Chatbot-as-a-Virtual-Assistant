@@ -1,0 +1,104 @@
+version: '3.8'
+
+services:
+  # 1. FastAPI Backend Microservice
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: chatbot_backend
+    restart: always
+    env_file:
+      - .env
+    environment:
+      - BACKEND_HOST=0.0.0.0
+      - BACKEND_PORT=8000
+      - DATABASE_URL=sqlite:////app/data/chatbot.db
+    volumes:
+      - sqlite_data:/app/data
+    networks:
+      - chatbot_net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # 2. React SPA Frontend Web Server
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: chatbot_frontend
+    restart: always
+    networks:
+      - chatbot_net
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # 3. Nginx Reverse Proxy / Ingress API Gateway
+  nginx:
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+    container_name: chatbot_nginx
+    restart: always
+    ports:
+      - "80:80"
+    networks:
+      - chatbot_net
+    depends_on:
+      - frontend
+      - backend
+
+  # 4. Prometheus Metrics Monitoring Server
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    container_name: chatbot_prometheus
+    restart: always
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+    ports:
+      - "9090:9090"
+    networks:
+      - chatbot_net
+
+  # 5. Grafana Visual Dashboarding Server
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: chatbot_grafana
+    restart: always
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards/json:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - chatbot_net
+    depends_on:
+      - prometheus
+
+networks:
+  chatbot_net:
+    driver: bridge
+
+volumes:
+  sqlite_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
