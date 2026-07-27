@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     
     # Prometheus telemetry flag
     PROMETHEUS_METRICS_ENABLED: bool = True
+    
+    # Logging configuration
+    LOG_LEVEL: str = "INFO"
 
     model_config = SettingsConfigDict(
         env_file=".env",

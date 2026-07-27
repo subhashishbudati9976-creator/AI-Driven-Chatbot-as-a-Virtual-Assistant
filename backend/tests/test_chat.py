@@ -36,6 +36,16 @@ def test_send_chat_message():
     assert data["assistant_message"]["role"] == "assistant"
 
 
+def test_empty_chat_message_validation():
+    """Test sending an empty message returns HTTP 400."""
+    chat_res = client.post(
+        "/api/chat",
+        json={"content": "   "}
+    )
+    assert chat_res.status_code == 400
+    assert "detail" in chat_res.json()
+
+
 def test_session_detail_and_delete():
     """Test fetching session details with history and deleting session."""
     # Create session & chat
@@ -58,3 +68,13 @@ def test_session_detail_and_delete():
     # Verify session no longer exists
     get_res = client.get(f"/api/sessions/{session_id}")
     assert get_res.status_code == 404
+
+
+def test_nonexistent_session_404():
+    """Test requesting or deleting a non-existent session ID returns HTTP 404."""
+    fake_id = "non-existent-uuid-12345"
+    get_res = client.get(f"/api/sessions/{fake_id}")
+    assert get_res.status_code == 404
+
+    del_res = client.delete(f"/api/sessions/{fake_id}")
+    assert del_res.status_code == 404

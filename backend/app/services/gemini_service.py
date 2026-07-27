@@ -1,8 +1,8 @@
-import logging
 from typing import List, Dict, Any
 from app.core.config import settings
+from app.core.logger import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # System instruction defining assistant identity and behavior
 SYSTEM_INSTRUCTION = (

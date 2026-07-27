@@ -1,12 +1,18 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
+from app.core.logger import setup_logging, get_logger
 from app.core.metrics import setup_metrics
 from app.db.database import init_db
 from app.api import health, session, chat
 
-# Ensure database tables are created when application starts or is imported
+# Initialize application logging configuration
+setup_logging()
+logger = get_logger(__name__)
+
+# Ensure database schema is initialized on startup
 init_db()
 
 
@@ -15,7 +21,9 @@ async def lifespan(app: FastAPI):
     """
     Application lifespan context manager handling startup & shutdown lifecycle events.
     """
+    logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION} [{settings.ENVIRONMENT}]")
     yield
+    logger.info(f"Shutting down {settings.PROJECT_NAME}")
 
 
 # Initialize FastAPI application
@@ -27,6 +35,15 @@ app = FastAPI(
     redoc_url="/redoc",
     lifespan=lifespan
 )
+
+# Global Exception Handler for unexpected server errors
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logger.error(f"Unhandled server exception on {request.method} {request.url.path}: {exc}", exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An internal server error occurred. Please check logs for details."}
+    )
 
 # Configure CORS Middleware for Frontend React connection
 app.add_middleware(
@@ -48,7 +65,7 @@ app.include_router(chat.router, prefix="/api")
 
 @app.get("/", summary="Root Endpoint")
 def root():
-    """Root status endpoint redirecting to documentation or health status."""
+    """Root status endpoint providing API information and documentation routes."""
     return {
         "message": f"Welcome to {settings.PROJECT_NAME} API",
         "version": settings.VERSION,
