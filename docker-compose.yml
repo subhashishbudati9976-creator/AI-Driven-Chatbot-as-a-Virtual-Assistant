@@ -1,104 +1,323 @@
+# =============================================================================
+# docker-compose.yml — AI-Driven Chatbot Virtual Assistant
+# =============================================================================
+# Docker Compose orchestrates MULTIPLE containers as a single application stack.
+# Each top-level key under `services:` defines one container.
+#
+# Stack architecture:
+#
+#   Browser
+#     │  port 80
+#     ▼
+#   [ nginx ]  ←── Reverse-proxy / API Gateway
+#     │  proxy /      → frontend:80   (React SPA)
+#     │  proxy /api/  → backend:8000  (FastAPI)
+#     │  proxy /metrics → backend:8000/metrics
+#     ▼
+#   [ frontend ] (React + Vite served by Nginx)
+#   [ backend  ] (FastAPI + Uvicorn + SQLite + Gemini AI)
+#     │
+#     ├── [ prometheus ] scrapes /metrics every 15s
+#     └── [ grafana    ] visualises Prometheus data
+#
+# All containers join the private Docker bridge network `chatbot_net`.
+# Only nginx exposes port 80 to the host — everything else is internal.
+# =============================================================================
+
+# version  —  The Compose file format version.
+#   '3.8' is stable and widely supported.  It supports all features we need:
+#   named networks, named volumes, healthcheck conditions, build args, etc.
 version: '3.8'
 
+# =============================================================================
+# SERVICES  —  Each service = one Docker container (or a group of replicas).
+# =============================================================================
 services:
-  # 1. FastAPI Backend Microservice
+
+  # ---------------------------------------------------------------------------
+  # SERVICE 1: backend
+  # FastAPI application server powered by Uvicorn (ASGI).
+  # Responsible for: REST API endpoints, Gemini AI chat, SQLite persistence,
+  #                  Prometheus metrics exposure.
+  # ---------------------------------------------------------------------------
   backend:
+
+    # build  —  Instead of pulling a pre-built image, Docker builds one locally.
     build:
+      # context  —  The directory sent to the Docker daemon as the "build context".
+      #              All COPY instructions in the Dockerfile are relative to this path.
       context: ./backend
+
+      # dockerfile  —  Name of the Dockerfile to use within the context directory.
       dockerfile: Dockerfile
+
+    # container_name  —  Assign a fixed, human-readable name to the container.
+    #   Without this, Docker auto-generates names like "project_backend_1".
+    #   A fixed name makes `docker logs chatbot_backend` and `docker exec` easy.
     container_name: chatbot_backend
+
+    # restart  —  Container restart policy.
+    #   always  →  Restart the container whenever it stops — whether it crashed,
+    #               was killed by OOM, or the Docker daemon restarted.
+    #   Other options: no (never restart), on-failure (only on error exit codes),
+    #                  unless-stopped (like always, but respects manual stops).
     restart: always
+
+    # env_file  —  Load environment variables from a file on the HOST into the container.
+    #   Variables in this file override the defaults in the Docker image.
+    #   The .env file at the repo root contains GEMINI_API_KEY and other secrets.
+    #   IMPORTANT: Never commit real .env files to git — they stay on the host only.
     env_file:
       - .env
+
+    # environment  —  Set individual environment variables directly in this file.
+    #   These OVERRIDE matching variables from env_file.
+    #   Good for non-secret configuration that is fine to store in version control.
     environment:
+      # Tell FastAPI/Uvicorn to listen on all interfaces inside the container.
       - BACKEND_HOST=0.0.0.0
       - BACKEND_PORT=8000
+      # DATABASE_URL uses the absolute path /app/data/chatbot.db inside the container.
+      # Four slashes (////) = absolute path in SQLAlchemy's sqlite URL format.
       - DATABASE_URL=sqlite:////app/data/chatbot.db
+      # ALLOWED_ORIGINS lists the URLs that are permitted to make cross-origin
+      # requests to the backend (CORS).  Nginx is the only public entry point.
+      - ALLOWED_ORIGINS=http://localhost,http://localhost:80
+      - ENVIRONMENT=production
+      - LOG_LEVEL=INFO
+
+    # volumes  —  Mount storage into the container.
+    #   Named volume sqlite_data is mounted at /app/data inside the container.
+    #   This directory is where SQLite writes chatbot.db.
+    #
+    #   Why a named volume instead of a bind mount?
+    #     • Named volumes are managed by Docker; they survive container deletion.
+    #     • The database is preserved across `docker-compose up/down` cycles.
+    #     • On Linux, Docker manages permissions correctly for named volumes.
     volumes:
       - sqlite_data:/app/data
+
+    # networks  —  Attach this container to the named bridge network.
+    #   Only containers on the same network can reach each other by service name.
+    #   e.g., the nginx container can reach `http://backend:8000` because both
+    #   are on `chatbot_net`.
     networks:
       - chatbot_net
+
+    # healthcheck  —  Override or supplement the HEALTHCHECK baked into the image.
+    #   Compose uses this to determine when the backend is "healthy" before
+    #   starting services that declare `depends_on: backend: condition: service_healthy`.
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
+      interval: 15s       # Run the probe every 15 seconds.
+      timeout: 5s         # Mark as failed if probe takes more than 5s.
+      start_period: 20s   # Wait 20s after container start before probing.
+      retries: 3          # Mark unhealthy after 3 consecutive failures.
 
-  # 2. React SPA Frontend Web Server
+
+  # ---------------------------------------------------------------------------
+  # SERVICE 2: frontend
+  # React SPA compiled by Vite, served by an embedded Nginx inside the image.
+  # Users never hit this container directly — all traffic goes through the
+  # nginx reverse-proxy service below.
+  # ---------------------------------------------------------------------------
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+
+      # args  —  Pass build-time arguments (ARG in Dockerfile) to the build.
+      #   VITE_API_URL is baked into the compiled React bundle by Vite.
+      #   Here we set it to /api so that all API calls go to the same host/port
+      #   (the nginx reverse-proxy), which then forwards them to the backend.
+      #   This avoids hardcoding http://backend:8000 into the browser bundle
+      #   (browsers can't reach Docker internal hostnames).
+      args:
+        - VITE_API_URL=/api
+
     container_name: chatbot_frontend
     restart: always
+
     networks:
       - chatbot_net
+
+    # depends_on  —  Express startup ordering and readiness dependencies.
+    #   Compose will NOT start the frontend container until `backend` reports
+    #   `service_healthy` (i.e., the healthcheck above passes).
+    #   This prevents the frontend from booting into a broken state where
+    #   the backend API it needs isn't ready yet.
     depends_on:
       backend:
         condition: service_healthy
 
-  # 3. Nginx Reverse Proxy / Ingress API Gateway
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+
+  # ---------------------------------------------------------------------------
+  # SERVICE 3: nginx  (Reverse-Proxy / API Gateway)
+  # The ONLY container that publishes a port to the host machine.
+  # Nginx routes:
+  #   /      → frontend:80    (React SPA)
+  #   /api/  → backend:8000   (FastAPI REST API)
+  #   /metrics → backend:8000/metrics  (Prometheus scrape endpoint)
+  # ---------------------------------------------------------------------------
   nginx:
     build:
       context: ./nginx
       dockerfile: Dockerfile
+
     container_name: chatbot_nginx
     restart: always
+
+    # ports  —  Publish container port 80 to host port 80.
+    #   Format: "HOST_PORT:CONTAINER_PORT"
+    #   This is the ONLY port mapping in the entire stack; nothing else is
+    #   reachable from outside the Docker network.
     ports:
       - "80:80"
+
     networks:
       - chatbot_net
-    depends_on:
-      - frontend
-      - backend
 
-  # 4. Prometheus Metrics Monitoring Server
+    # depends_on  —  Wait for both frontend and backend to be running before
+    #   starting nginx.  Without this, nginx might start and immediately fail
+    #   to proxy requests because the upstream containers aren't ready.
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+
+
+  # ---------------------------------------------------------------------------
+  # SERVICE 4: prometheus  (Metrics Collection)
+  # Pulls metrics from backend's /metrics endpoint (Prometheus exposition format)
+  # and stores them in a time-series database for historical querying.
+  # Uses the official pre-built Prometheus image — no custom Dockerfile needed.
+  # ---------------------------------------------------------------------------
   prometheus:
+
+    # image  —  Pull a pre-built image from Docker Hub instead of building one.
+    #   prom/prometheus:v2.51.0  →  Pinned to a specific version for reproducibility.
+    #   Using `latest` risks breaking changes when the image is updated silently.
     image: prom/prometheus:v2.51.0
+
     container_name: chatbot_prometheus
     restart: always
+
     volumes:
+      # Bind mount  —  Map a HOST path directly to a CONTAINER path.
+      #   ./monitoring/prometheus/prometheus.yml  →  Our scrape config on the host.
+      #   /etc/prometheus/prometheus.yml          →  Where Prometheus reads its config.
+      #   :ro  →  Mount as READ-ONLY; Prometheus only reads this file, never writes it.
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+      # Named volume  —  Prometheus writes its time-series data to /prometheus.
+      #   Persisting this means metrics history survives container restarts.
       - prometheus_data:/prometheus
+
+    # command  —  Override the container's default CMD with custom CLI flags.
+    #   --config.file         →  Tell Prometheus where its config file is.
+    #   --storage.tsdb.path   →  Directory for the time-series database.
+    #   --web.console.*       →  Paths for Prometheus's built-in web console UI.
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
       - '--web.console.libraries=/usr/share/prometheus/console_libraries'
       - '--web.console.templates=/usr/share/prometheus/consoles'
+
+    # ports  —  Expose Prometheus UI on port 9090 for direct access during development.
+    #   In production you would remove this and access Prometheus only through Grafana.
     ports:
       - "9090:9090"
+
     networks:
       - chatbot_net
 
-  # 5. Grafana Visual Dashboarding Server
+
+  # ---------------------------------------------------------------------------
+  # SERVICE 5: grafana  (Metrics Visualisation Dashboard)
+  # Connects to Prometheus as a data source and renders beautiful dashboards
+  # for CPU, memory, request rate, error rate, latency, etc.
+  # ---------------------------------------------------------------------------
   grafana:
     image: grafana/grafana:10.4.0
+
     container_name: chatbot_grafana
     restart: always
+
+    # environment  —  Configure Grafana's admin credentials and signup policy.
+    #   In production, replace "admin" passwords with secrets from a vault.
     environment:
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=admin
+      # Disable anonymous user self-registration (security best practice).
       - GF_USERS_ALLOW_SIGN_UP=false
+
     volumes:
+      # Provisioning files allow Grafana to be configured as code (no manual UI steps).
+      # :ro → read-only; Grafana reads these at startup to auto-configure itself.
+
+      # datasources/  →  Defines the Prometheus data source connection.
       - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+
+      # dashboards/  →  Tells Grafana where to find pre-built dashboard JSON files.
       - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+
+      # dashboards/json/  →  The actual dashboard JSON definition files.
       - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards/json:ro
+
+      # Named volume  →  Grafana stores its SQLite database (user sessions, plugins,
+      #                   alert state) in /var/lib/grafana.  Persisting it means
+      #                   saved dashboards and users survive restarts.
       - grafana_data:/var/lib/grafana
+
     ports:
       - "3000:3000"
+
     networks:
       - chatbot_net
+
+    # depends_on  —  Start Grafana only after Prometheus is running so that
+    #   the Prometheus data source connection succeeds on first boot.
     depends_on:
       - prometheus
 
+
+# =============================================================================
+# NETWORKS  —  Define custom Docker networks.
+# =============================================================================
 networks:
+  # chatbot_net  —  A private bridge network shared by all services.
+  #   bridge  →  The default Docker network driver.
+  #               Containers on the same bridge network can reach each other by
+  #               their service name as a hostname (DNS resolution built-in).
+  #               They are ISOLATED from all other Docker networks on the host.
   chatbot_net:
     driver: bridge
 
+
+# =============================================================================
+# VOLUMES  —  Define named volumes for persistent data storage.
+# =============================================================================
+# Named volumes are managed by Docker (stored in /var/lib/docker/volumes/).
+# They persist independently of containers — deleting a container does NOT
+# delete its volumes.  Use `docker-compose down -v` to remove them explicitly.
 volumes:
+
+  # sqlite_data  —  Stores chatbot.db (conversation sessions, chat history).
   sqlite_data:
     driver: local
+
+  # prometheus_data  —  Stores Prometheus time-series data (metrics history).
   prometheus_data:
     driver: local
+
+  # grafana_data  —  Stores Grafana's internal SQLite DB (dashboards, sessions).
   grafana_data:
     driver: local
