@@ -1,0 +1,62 @@
+name: Deploy (prepare and optionally run)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Deploy to remote host (optional)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download deployment artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: deployment-images
+          path: deployment
+
+      - name: Show images to deploy
+        run: |
+          cat deployment/images.txt || true
+
+      - name: Login to container registry
+        uses: docker/login-action@v2
+        with:
+          registry: ${{ secrets.DOCKER_REGISTRY || 'ghcr.io' }}
+          username: ${{ secrets.DOCKER_USERNAME || github.actor }}
+          password: ${{ secrets.DOCKER_PASSWORD || secrets.GITHUB_TOKEN }}
+
+      - name: Pull images (optional)
+        run: |
+          while read -r line; do
+            img="${line#*=}"
+            echo "Pulling $img"
+            docker pull "$img" || true
+          done < deployment/images.txt
+
+      - name: Deploy via SSH (runs only if DEPLOY_HOST configured)
+        if: ${{ secrets.DEPLOY_HOST && secrets.SSH_PRIVATE_KEY }}
+        uses: appleboy/ssh-action@v0.1.7
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER || 'ubuntu' }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          script: |
+            set -e
+            echo "Pulling images on remote host..."
+            while read -r line; do
+              img="${line#*=}"
+              docker pull "$img" || true
+            done < /home/${{ secrets.DEPLOY_USER || 'ubuntu' }}/deployment/images.txt || true
+            # Example deploy commands - adapt to your environment
+            # docker-compose -f /path/to/docker-compose.yml pull
+            # docker-compose -f /path/to/docker-compose.yml up -d --remove-orphans
