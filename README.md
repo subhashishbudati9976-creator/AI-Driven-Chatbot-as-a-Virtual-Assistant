@@ -15,7 +15,7 @@ This repository contains a full-stack, AI-powered Virtual Assistant Chatbot syst
 
 ### Application Features
 - **Modern User Interface**: Responsive React (Vite) interface styled with Tailwind CSS, supporting typing indicators, dark/light aesthetics, and dynamic chat bubbles.
-- **AI-Driven Conversational Intelligence**: Integrated with **Google Gemini API** (`gemini-2.5-flash`) for real-time natural language responses.
+- **AI-Driven Conversational Intelligence**: Integrated with **Google Gemini API** (`gemini-3.5-flash-lite`) for real-time natural language responses.
 - **Session & History Management**: Relational persistence of user sessions and chat logs using **SQLite** (ORM via **SQLAlchemy**).
 - **Asynchronous REST API**: Fast, typed RESTful architecture powered by **FastAPI** and **Pydantic**.
 
