@@ -46,7 +46,7 @@ jobs:
           done < deployment/images.txt
 
       - name: Deploy via SSH (runs only if DEPLOY_HOST configured)
-        if: ${{ secrets.DEPLOY_HOST && secrets.SSH_PRIVATE_KEY }}
+        if: env.DEPLOY_HOST != '' && env.SSH_PRIVATE_KEY != ''
         uses: appleboy/ssh-action@v0.1.7
         with:
           host: ${{ secrets.DEPLOY_HOST }}
