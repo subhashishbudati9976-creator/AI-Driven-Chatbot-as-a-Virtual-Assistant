@@ -1,12 +1,14 @@
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api import chat, health, session
 from app.core.config import settings
-from app.core.logger import setup_logging, get_logger
+from app.core.logger import get_logger, setup_logging
 from app.core.metrics import setup_metrics
 from app.db.database import init_db
-from app.api import health, session, chat
 
 # Initialize application logging configuration
 setup_logging()
@@ -21,7 +23,9 @@ async def lifespan(app: FastAPI):
     """
     Application lifespan context manager handling startup & shutdown lifecycle events.
     """
-    logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION} [{settings.ENVIRONMENT}]")
+    logger.info(
+        f"Starting {settings.PROJECT_NAME} v{settings.VERSION} [{settings.ENVIRONMENT}]"
+    )
     yield
     logger.info(f"Shutting down {settings.PROJECT_NAME}")
 
@@ -33,17 +37,21 @@ app = FastAPI(
     description="Backend REST API for AI-Driven Virtual Assistant Chatbot deployed with DevOps pipeline.",
     docs_url="/docs",
     redoc_url="/redoc",
-    lifespan=lifespan
+    lifespan=lifespan,
 )
+
 
 # Global Exception Handler for unexpected server errors
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.error(f"Unhandled server exception on {request.method} {request.url.path}: {exc}", exc_info=True)
+    logger.error(f"Unhandled server exception on {request.method} {request.url.path}: {exc}")
     return JSONResponse(
         status_code=500,
-        content={"detail": "An internal server error occurred. Please check logs for details."}
+        content={
+            "detail": "An internal server error occurred. Please check logs for details."
+        },
     )
+
 
 # Configure CORS Middleware for Frontend React connection
 app.add_middleware(
@@ -70,15 +78,16 @@ def root():
         "message": f"Welcome to {settings.PROJECT_NAME} API",
         "version": settings.VERSION,
         "docs": "/docs",
-        "health": "/api/health"
+        "health": "/api/health",
     }
 
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(
         "app.main:app",
         host=settings.BACKEND_HOST,
         port=settings.BACKEND_PORT,
-        reload=True
+        reload=True,
     )

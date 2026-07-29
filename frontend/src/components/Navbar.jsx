@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bot, PanelLeft, Plus, Activity } from 'lucide-react';
+import { Bot, PanelLeft, Plus } from 'lucide-react';
 
 const Navbar = ({ onToggleSidebar, onNewChat, isHealthy, currentSessionTitle }) => {
   return (

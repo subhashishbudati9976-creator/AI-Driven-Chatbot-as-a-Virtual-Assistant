@@ -7,7 +7,6 @@ import {
   checkHealth,
   fetchSessions,
   fetchSessionDetails,
-  createSession,
   deleteSession,
   sendChatMessage,
 } from './services/api';

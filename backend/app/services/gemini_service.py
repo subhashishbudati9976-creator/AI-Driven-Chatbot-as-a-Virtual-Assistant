@@ -1,4 +1,3 @@
-from typing import List, Dict, Any
 from app.core.config import settings
 from app.core.logger import get_logger
 
@@ -24,33 +23,42 @@ class GeminiService:
 
     def _init_client(self):
         """Initialize Google GenAI client if API key is configured."""
-        if settings.GEMINI_API_KEY and settings.GEMINI_API_KEY != "your_gemini_api_key_here":
+        if (
+            settings.GEMINI_API_KEY
+            and settings.GEMINI_API_KEY != "your_gemini_api_key_here"
+        ):
             try:
                 from google import genai
+
                 self.client = genai.Client(api_key=settings.GEMINI_API_KEY)
                 logger.info("Google Gemini GenAI client successfully initialized.")
-            except Exception as e:
-                logger.error(f"Failed to initialize Gemini GenAI client: {e}")
+            except Exception:
+                logger.exception("Failed to initialize Gemini GenAI client")
                 self.client = None
         else:
-            logger.warning("GEMINI_API_KEY is not configured in environment. Virtual Assistant will operate in fallback mode.")
+            logger.warning(
+                "GEMINI_API_KEY is not configured in environment. Virtual Assistant will operate in fallback mode."
+            )
             self.client = None
 
     async def generate_response(
         self,
         prompt: str,
-        chat_history: List[Dict[str, str]] = None
+        chat_history: list[dict[str, str]] | None = None,
     ) -> str:
         """
         Generate response from Google Gemini AI model.
-        
+
         :param prompt: User's latest input string
         :param chat_history: Optional list of past messages [{'role': 'user'|'assistant', 'content': '...'}]
         :return: Generated response string
         """
         # Fallback response if API key is not configured
         if not self.client:
-            if not settings.GEMINI_API_KEY or settings.GEMINI_API_KEY == "your_gemini_api_key_here":
+            if (
+                not settings.GEMINI_API_KEY
+                or settings.GEMINI_API_KEY == "your_gemini_api_key_here"
+            ):
                 return (
                     "👋 Hello! I am your AI Virtual Assistant. "
                     "To enable live responses powered by Google Gemini, please add your `GEMINI_API_KEY` "
@@ -72,16 +80,13 @@ class GeminiService:
                     contents.append(
                         types.Content(
                             role=role_tag,
-                            parts=[types.Part.from_text(text=msg.get("content", ""))]
+                            parts=[types.Part.from_text(text=msg.get("content", ""))],
                         )
                     )
 
             # Append latest user prompt
             contents.append(
-                types.Content(
-                    role="user",
-                    parts=[types.Part.from_text(text=prompt)]
-                )
+                types.Content(role="user", parts=[types.Part.from_text(text=prompt)])
             )
 
             # Configure request parameters
@@ -103,8 +108,8 @@ class GeminiService:
             return "I received your message, but no textual output was generated. Please try rephrasing."
 
         except Exception as e:
-            logger.error(f"Error calling Gemini API: {str(e)}")
-            return f"⚠️ Exception while contacting Gemini AI engine: {str(e)}"
+            logger.exception("Error calling Gemini API")
+            return f"⚠️ Exception while contacting Gemini AI engine: {e!s}"
 
 
 # Service singleton instance
