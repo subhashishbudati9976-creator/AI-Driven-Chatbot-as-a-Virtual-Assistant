@@ -9,6 +9,9 @@ jobs:
   deploy:
     name: Deploy to remote host (optional)
     runs-on: ubuntu-latest
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
     permissions:
       contents: read
       packages: read
