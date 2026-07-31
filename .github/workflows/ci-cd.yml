@@ -139,8 +139,7 @@ jobs:
           install: true
 
       - name: "Validate Docker Compose Configuration"
-        run: docker compose config --quiet && echo "docker-compose.yml is valid"
-
+        run: docker compose --env-file .env.example config --quiet && echo "docker-compose.yml is valid"
       - name: "Build Backend Docker Image"
         uses: docker/build-push-action@v6
         with:
