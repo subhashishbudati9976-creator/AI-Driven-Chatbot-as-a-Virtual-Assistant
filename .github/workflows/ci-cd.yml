@@ -1,176 +1,8 @@
-name: CI/CD Pipeline
-
-on:
-  push:
-    branches: [ main ]
-
-env:
-  BACKEND_DIR: backend
-  FRONTEND_DIR: frontend
-
-jobs:
-  ci-build:
-    name: Test, Build & (optionally) Publish Images
-    runs-on: ubuntu-latest
-
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      # --- Backend: Python tests ---
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v4
-        with:
-          python-version: '3.11'
-
-      - name: Cache pip
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('**/backend/requirements.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
-
-      - name: Install backend dependencies
-        run: |
-          python -m pip install --upgrade pip
-          if [ -f "${{ env.BACKEND_DIR }}/requirements.txt" ]; then pip install -r "${{ env.BACKEND_DIR }}/requirements.txt"; fi
-
-      - name: Run backend tests
-        run: |
-          python -m pytest -q ${BACKEND_DIR}
-
-      # --- Frontend: Node build & lint ---
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '18'
-
-      - name: Cache node modules
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.npm
-            node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('**/frontend/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-node-
-
-      - name: Install frontend dependencies
-        working-directory: ${{ env.FRONTEND_DIR }}
-        run: npm ci
-
-      - name: Lint frontend
-        working-directory: ${{ env.FRONTEND_DIR }}
-        run: npm run lint
-
-      - name: Build frontend
-        working-directory: ${{ env.FRONTEND_DIR }}
-        run: npm run build
-
-      # --- Build Docker images ---
-      - name: Login to container registry (Docker Hub if configured, otherwise GHCR)
-        id: registry-login
-        uses: docker/login-action@v2
-        with:
-          registry: ${{ secrets.DOCKER_REGISTRY || 'ghcr.io' }}
-          username: ${{ secrets.DOCKER_USERNAME || github.actor }}
-          password: ${{ secrets.DOCKER_PASSWORD || secrets.GITHUB_TOKEN }}
-
-      - name: Build & push backend image
-        uses: docker/build-push-action@v4
-        with:
-          context: ./backend
-          file: ./backend/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: ${{ always() && (secrets.DOCKER_USERNAME || secrets.GITHUB_TOKEN) }}
-          tags: |
-            ${{ secrets.DOCKER_REGISTRY || 'ghcr.io' }}/${{ github.repository_owner }}/${{ github.event.repository.name }}-backend:${{ github.sha }}
-
-      - name: Build & push frontend image
-        uses: docker/build-push-action@v4
-        with:
-          context: ./frontend
-          file: ./frontend/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: ${{ always() && (secrets.DOCKER_USERNAME || secrets.GITHUB_TOKEN) }}
-          tags: |
-            ${{ secrets.DOCKER_REGISTRY || 'ghcr.io' }}/${{ github.repository_owner }}/${{ github.event.repository.name }}-frontend:${{ github.sha }}
-
-      - name: Set outputs (image tags)
-        id: set-tags
-        run: |
-          echo "backend_image=${{ secrets.DOCKER_REGISTRY || 'ghcr.io' }}/${{ github.repository_owner }}/${{ github.event.repository.name }}-backend:${{ github.sha }}" >> $GITHUB_OUTPUT
-          echo "frontend_image=${{ secrets.DOCKER_REGISTRY || 'ghcr.io' }}/${{ github.repository_owner }}/${{ github.event.repository.name }}-frontend:${{ github.sha }}" >> $GITHUB_OUTPUT
-
-  prepare-deploy:
-    name: Prepare Deployment
-    needs: ci-build
-    runs-on: ubuntu-latest
-    outputs:
-      backend_image: ${{ needs.ci-build.outputs.backend_image }}
-      frontend_image: ${{ needs.ci-build.outputs.frontend_image }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Echo prepared image tags
-        run: |
-          echo "Backend image: ${{ secrets.DOCKER_REGISTRY || 'ghcr.io' }}/${{ github.repository_owner }}/${{ github.event.repository.name }}-backend:${{ github.sha }}"
-          echo "Frontend image: ${{ secrets.DOCKER_REGISTRY || 'ghcr.io' }}/${{ github.repository_owner }}/${{ github.event.repository.name }}-frontend:${{ github.sha }}"
-
-      - name: Create deployment artifact
-        run: |
-          mkdir -p deployment
-          cat > deployment/images.txt <<EOF
-backend=${{ secrets.DOCKER_REGISTRY || 'ghcr.io' }}/${{ github.repository_owner }}/${{ github.event.repository.name }}-backend:${{ github.sha }}
-frontend=${{ secrets.DOCKER_REGISTRY || 'ghcr.io' }}/${{ github.repository_owner }}/${{ github.event.repository.name }}-frontend:${{ github.sha }}
-EOF
-
-      - name: Upload deployment artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: deployment-images
-          path: deployment/images.txt
 # =============================================================================
 # GitHub Actions CI/CD Pipeline — AI-Driven Chatbot Virtual Assistant
 # =============================================================================
-#
-# PIPELINE OVERVIEW
-# -----------------
-# This file defines every automated step that runs on every push to main.
-# The pipeline is broken into 5 JOBS that run in this order:
-#
-#   [1] backend-test   --- Lint + Pytest the FastAPI application
-#   [2] frontend-build --- npm ci + Vite production build + ESLint
-#   [3] docker-build   --- Build all three Docker images (waits for 1+2)
-#   [4] docker-push    --- Push images to GHCR (only on push to main, if configured)
-#   [5] deploy-prepare --- Generate deployment artifacts & summary (waits for 3+4)
-#
-# SECRETS REQUIRED (set in: repo Settings > Secrets > Actions)
-# ------------------------------------------------------------
-#   GEMINI_API_KEY   - Google Gemini API key (tests use a dummy; real key for deploy)
-#   The GITHUB_TOKEN is auto-provided — no manual setup needed for GHCR.
-#
-# =============================================================================
-
 name: "AI Chatbot - CI/CD Pipeline"
 
-# -----------------------------------------------------------------------------
-# TRIGGERS
-# -----------------------------------------------------------------------------
-# on: tells GitHub Actions WHEN to execute this workflow.
-#
-#   push.branches[main]         - Run the full pipeline on every commit to main.
-#   pull_request.branches[main] - Run CI (no push/deploy) on every PR to main.
-#   workflow_dispatch           - Manual trigger from the Actions UI.
-#                                 Useful for re-running deploys without a commit.
-# -----------------------------------------------------------------------------
 on:
   push:
     branches:
@@ -191,73 +23,32 @@ on:
           - 'true'
           - 'false'
 
-# -----------------------------------------------------------------------------
-# CONCURRENCY
-# -----------------------------------------------------------------------------
-# Ensures only ONE pipeline runs at a time per branch.
-# If a new commit arrives while a pipeline is running, the old run is cancelled.
-# This prevents race conditions and wasted CI minutes.
-# -----------------------------------------------------------------------------
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# -----------------------------------------------------------------------------
-# GLOBAL ENVIRONMENT VARIABLES
-# -----------------------------------------------------------------------------
-# env: variables set here are available in ALL jobs and steps.
-# -----------------------------------------------------------------------------
 env:
-  PYTHON_VERSION:   '3.11'          # Python version used across all jobs
-  NODE_VERSION:     '20'            # Node.js LTS version for frontend
-  REGISTRY:         ghcr.io         # GitHub Container Registry hostname
+  PYTHON_VERSION:   '3.11'
+  NODE_VERSION:     '20'
+  REGISTRY:         ghcr.io
   IMAGE_NAMESPACE:  ${{ github.repository_owner }}
   BACKEND_IMAGE:    chatbot-backend
   FRONTEND_IMAGE:   chatbot-frontend
   NGINX_IMAGE:      chatbot-nginx
 
-
-# =============================================================================
-# JOB 1 - BACKEND TEST
-# =============================================================================
-# Purpose : Install Python dependencies and run the full Pytest suite.
-# Why     : Catch API regressions, validation errors, and DB bugs before
-#           any Docker image is built or deployed.
-# Runner  : ubuntu-latest (GitHub-hosted runner - free for public repos).
-# =============================================================================
 jobs:
   backend-test:
     name: "Backend - Lint & Test (FastAPI + Pytest)"
     runs-on: ubuntu-latest
-
-    # Default shell working directory for all run: steps in this job.
     defaults:
       run:
         working-directory: backend
-
     steps:
-
-      # -------------------------------------------------------------------------
-      # STEP 1.1 - Checkout
-      # actions/checkout downloads your repository code onto the runner.
-      # fetch-depth: 0 = full git history (useful for git blame, changelogs, etc.)
-      # -------------------------------------------------------------------------
       - name: "Checkout Repository"
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # -------------------------------------------------------------------------
-      # STEP 1.2 - Set up Python
-      # actions/setup-python installs the requested Python version and configures
-      # PATH so that `python` and `pip` resolve to it.
-      #
-      # cache: 'pip'               - Caches the pip download cache between runs so
-      #                              packages aren't re-downloaded on every push.
-      #                              Saves roughly 30-60 seconds per run.
-      # cache-dependency-path      - Cache key is derived from this file's hash, so
-      #                              the cache is invalidated when requirements change.
-      # -------------------------------------------------------------------------
       - name: "Set Up Python ${{ env.PYTHON_VERSION }}"
         uses: actions/setup-python@v5
         with:
@@ -265,42 +56,12 @@ jobs:
           cache: 'pip'
           cache-dependency-path: backend/requirements.txt
 
-      # -------------------------------------------------------------------------
-      # STEP 1.3 - Install Dependencies
-      # Upgrade pip first because older pip versions can mis-resolve packages.
-      # Then install everything from requirements.txt.
-      # Note: requirements.txt already includes pytest, httpx, and pytest-asyncio,
-      # so no separate test-requirements.txt is needed.
-      # -------------------------------------------------------------------------
       - name: "Install Python Dependencies"
         run: |
-          echo "Upgrading pip..."
           python -m pip install --upgrade pip
-
-          echo "Installing from requirements.txt..."
           pip install -r requirements.txt
-
-          echo "Installed package versions:"
           pip list
 
-      # -------------------------------------------------------------------------
-      # STEP 1.4 - Run Pytest Suite
-      # pytest discovers and runs tests in ./tests/.
-      #
-      # Key environment variables:
-      #   GEMINI_API_KEY="test_dummy_key_for_ci"
-      #     The app initialises the Gemini client with this key. Tests that hit
-      #     the AI service should be mocked, so a dummy key prevents real API calls.
-      #
-      #   DATABASE_URL="sqlite:///:memory:"
-      #     Use an in-memory SQLite database that is wiped after every test run.
-      #     No file permissions or cleanup needed in CI.
-      #
-      # Pytest flags:
-      #   -v           - Verbose output (show each test name and result)
-      #   --tb=short   - On failure show a short traceback (not the full one)
-      #   --junitxml   - Write JUnit XML report so GitHub can display test results
-      # -------------------------------------------------------------------------
       - name: "Run Pytest Suite"
         env:
           GEMINI_API_KEY:   "test_dummy_key_for_ci"
@@ -308,18 +69,8 @@ jobs:
           ENVIRONMENT:      "testing"
           LOG_LEVEL:        "WARNING"
         run: |
-          echo "Running Pytest..."
-          python -m pytest tests/ \
-            -v \
-            --tb=short \
-            --junitxml=../test-results/backend-junit.xml
+          python -m pytest tests/ -v --tb=short --junitxml=../test-results/backend-junit.xml
 
-      # -------------------------------------------------------------------------
-      # STEP 1.5 - Upload Test Results
-      # Upload the JUnit XML as an artifact so it can be downloaded from the
-      # Actions UI and reviewed offline.
-      # if: always() - Upload even when pytest fails, so you can inspect failures.
-      # -------------------------------------------------------------------------
       - name: "Upload Test Results Artifact"
         if: always()
         uses: actions/upload-artifact@v4
@@ -328,36 +79,16 @@ jobs:
           path: test-results/backend-junit.xml
           retention-days: 30
 
-
-# =============================================================================
-# JOB 2 - FRONTEND BUILD
-# =============================================================================
-# Purpose : Install Node.js dependencies, lint the code, and run a production
-#           Vite build to validate the React SPA compiles without errors.
-# Why     : Catches import errors, broken build configs, and missing env vars
-#           before shipping an image.
-# =============================================================================
   frontend-build:
     name: "Frontend - Install, Lint & Build (React + Vite)"
     runs-on: ubuntu-latest
-
     defaults:
       run:
         working-directory: frontend
-
     steps:
-
-      # -------------------------------------------------------------------------
-      # STEP 2.1 - Checkout
-      # -------------------------------------------------------------------------
       - name: "Checkout Repository"
         uses: actions/checkout@v4
 
-      # -------------------------------------------------------------------------
-      # STEP 2.2 - Set up Node.js
-      # cache: 'npm'  - Caches node_modules between runs using package-lock.json
-      #                 as the cache key. Saves 60-90 seconds per run.
-      # -------------------------------------------------------------------------
       - name: "Set Up Node.js ${{ env.NODE_VERSION }}"
         uses: actions/setup-node@v4
         with:
@@ -365,57 +96,18 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      # -------------------------------------------------------------------------
-      # STEP 2.3 - Install Dependencies
-      # `npm ci` (clean install) is used INSTEAD of `npm install` in CI because:
-      #   - It installs EXACTLY what is in package-lock.json (reproducible builds).
-      #   - It deletes node_modules first, preventing stale dependency issues.
-      #   - It fails if package-lock.json is out of sync with package.json.
-      # -------------------------------------------------------------------------
       - name: "Install Frontend Dependencies (npm ci)"
-        run: |
-          echo "Running: npm ci"
-          npm ci
-          echo "Installed $(ls node_modules | wc -l) packages."
+        run: npm ci
 
-      # -------------------------------------------------------------------------
-      # STEP 2.4 - ESLint Lint Check
-      # Run ESLint to catch code quality issues.
-      # `|| true` makes lint failures advisory (not pipeline blockers).
-      # Remove `|| true` for strict enforcement (recommended for mature projects).
-      # -------------------------------------------------------------------------
       - name: "Lint with ESLint"
-        run: |
-          echo "Running ESLint..."
-          npm run lint || true
+        run: npm run lint || true
 
-      # -------------------------------------------------------------------------
-      # STEP 2.5 - Vite Production Build
-      # `npm run build` invokes `vite build`. Vite will:
-      #   1. Tree-shake unused code.
-      #   2. Bundle and minify JS/CSS.
-      #   3. Inline VITE_* environment variables into the bundle.
-      #
-      # VITE_API_URL=/api - Tells React to send API requests to /api on the same
-      #                     host; nginx will proxy them to the backend service.
-      # -------------------------------------------------------------------------
       - name: "Build React SPA (Vite Production Build)"
         env:
           VITE_API_URL: '/api'
           NODE_ENV:     'production'
-        run: |
-          echo "Running: npm run build"
-          npm run build
+        run: npm run build
 
-          echo "Build output (dist/):"
-          ls -lh dist/
-          du -sh dist/
-
-      # -------------------------------------------------------------------------
-      # STEP 2.6 - Upload Build Artifact
-      # Upload the compiled dist/ folder so the docker-build job can reference it,
-      # and so developers can download and inspect the exact production bundle.
-      # -------------------------------------------------------------------------
       - name: "Upload Frontend Build Artifact"
         uses: actions/upload-artifact@v4
         with:
@@ -423,85 +115,32 @@ jobs:
           path: frontend/dist/
           retention-days: 7
 
-
-# =============================================================================
-# JOB 3 - DOCKER BUILD & VERIFICATION
-# =============================================================================
-# Purpose : Build all three Docker images (backend, frontend, nginx) and verify
-#           that the backend image boots and passes its health check.
-#
-# needs: [backend-test, frontend-build]
-#   This job starts ONLY AFTER both Job 1 and Job 2 pass successfully.
-#   If either fails, Docker images are never built — enforcing the principle
-#   "build only what passes tests".
-# =============================================================================
   docker-build:
     name: "Docker - Build & Verify All Images"
     runs-on: ubuntu-latest
     needs: [backend-test, frontend-build]
-
-    # Outputs let downstream jobs read the computed image tag.
     outputs:
       image_tag: ${{ steps.meta.outputs.image_tag }}
       short_sha: ${{ steps.meta.outputs.short_sha }}
-
     steps:
-
-      # -------------------------------------------------------------------------
-      # STEP 3.1 - Checkout
-      # -------------------------------------------------------------------------
       - name: "Checkout Repository"
         uses: actions/checkout@v4
 
-      # -------------------------------------------------------------------------
-      # STEP 3.2 - Compute Image Tag
-      # We tag images with both a unique short SHA and `latest`.
-      # Short SHA = immutable; you can roll back to exactly this commit.
-      # latest    = convenience; docker pull always gets the most recent build.
-      # -------------------------------------------------------------------------
       - name: "Compute Docker Image Tag"
         id: meta
         run: |
           SHORT_SHA="${GITHUB_SHA::8}"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "image_tag=${SHORT_SHA}"  >> "$GITHUB_OUTPUT"
-          echo "Computed image tag: ${SHORT_SHA}"
 
-      # -------------------------------------------------------------------------
-      # STEP 3.3 - Set up Docker Buildx
-      # Buildx is Docker's extended build toolkit. It enables:
-      #   - BuildKit (parallel layer builds, better caching, secret mounts).
-      #   - Multi-platform builds (linux/amd64 + linux/arm64).
-      #   - Advanced cache export/import (GitHub Actions cache).
-      # -------------------------------------------------------------------------
       - name: "Set Up Docker Buildx"
         uses: docker/setup-buildx-action@v3
         with:
           install: true
 
-      # -------------------------------------------------------------------------
-      # STEP 3.4 - Validate Docker Compose Configuration
-      # `docker compose config` parses docker-compose.yml, resolves variable
-      # substitutions, and prints the merged configuration.
-      # Exits non-zero on YAML syntax errors or missing required env vars.
-      # -------------------------------------------------------------------------
       - name: "Validate Docker Compose Configuration"
-        run: |
-          echo "Validating docker-compose.yml..."
-          docker compose config --quiet && echo "docker-compose.yml is valid"
+        run: docker compose config --quiet && echo "docker-compose.yml is valid"
 
-      # -------------------------------------------------------------------------
-      # STEP 3.5 - Build Backend Docker Image
-      # docker/build-push-action is the official action for building images.
-      #
-      # context:    ./backend  - Directory passed to the Docker daemon
-      # file:       Dockerfile - Path relative to context
-      # push:       false      - Build locally; do NOT push here (Job 4 does that)
-      # tags:                  - Apply multiple tags to the built image
-      # cache-from/to          - GitHub Actions cache for BuildKit layer cache.
-      #                          Dramatically speeds up rebuilds; the expensive
-      #                          `pip install` layer is reused when unchanged.
-      # -------------------------------------------------------------------------
       - name: "Build Backend Docker Image"
         uses: docker/build-push-action@v6
         with:
@@ -514,11 +153,6 @@ jobs:
           cache-from: type=gha,scope=backend
           cache-to:   type=gha,scope=backend,mode=max
 
-      # -------------------------------------------------------------------------
-      # STEP 3.6 - Build Frontend Docker Image
-      # build-args passes the ARG declared in the Dockerfile.
-      # VITE_API_URL=/api is baked into the compiled React bundle at build time.
-      # -------------------------------------------------------------------------
       - name: "Build Frontend Docker Image"
         uses: docker/build-push-action@v6
         with:
@@ -533,9 +167,6 @@ jobs:
           cache-from: type=gha,scope=frontend
           cache-to:   type=gha,scope=frontend,mode=max
 
-      # -------------------------------------------------------------------------
-      # STEP 3.7 - Build Nginx Reverse-Proxy Docker Image
-      # -------------------------------------------------------------------------
       - name: "Build Nginx Reverse-Proxy Docker Image"
         uses: docker/build-push-action@v6
         with:
@@ -548,29 +179,13 @@ jobs:
           cache-from: type=gha,scope=nginx
           cache-to:   type=gha,scope=nginx,mode=max
 
-      # -------------------------------------------------------------------------
-      # STEP 3.8 - Inspect Built Images
-      # Lists all local images to confirm successful builds and show sizes.
-      # -------------------------------------------------------------------------
       - name: "List Built Docker Images"
         run: |
-          echo "All local Docker images:"
           docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}" \
             | grep -E "REPOSITORY|chatbot-"
 
-      # -------------------------------------------------------------------------
-      # STEP 3.9 - Smoke-Test Backend Container Health
-      # Start a standalone backend container (without nginx/frontend) and call
-      # /api/health to prove the image boots and serves traffic correctly.
-      #
-      # --rm         - Delete container after it stops (automatic cleanup)
-      # -d           - Run in detached (background) mode
-      # -e           - Pass environment variables into the container
-      # -p 8001:8000 - Map container port 8000 to host port 8001
-      # -------------------------------------------------------------------------
       - name: "Smoke-Test Backend Container Health Check"
         run: |
-          echo "Starting backend container..."
           docker run --rm -d \
             --name smoke-backend \
             -e GEMINI_API_KEY="smoke_test_dummy_key" \
@@ -580,85 +195,38 @@ jobs:
             -p 8001:8000 \
             ${{ env.BACKEND_IMAGE }}:latest
 
-          echo "Waiting 10 seconds for backend to become ready..."
           sleep 10
-
-          echo "Calling /api/health endpoint..."
           HTTP_STATUS=$(curl -s -o /tmp/health.json -w "%{http_code}" http://localhost:8001/api/health)
           echo "HTTP Status: ${HTTP_STATUS}"
-          echo "Response body:"
           cat /tmp/health.json | python3 -m json.tool || cat /tmp/health.json
 
-          # Assert HTTP 200
           if [ "${HTTP_STATUS}" != "200" ]; then
             echo "ERROR: Health check failed! Expected 200, got ${HTTP_STATUS}"
             docker logs smoke-backend
             docker stop smoke-backend 2>/dev/null || true
             exit 1
           fi
-          echo "Backend health check passed (HTTP 200)"
           docker stop smoke-backend
 
-
-# =============================================================================
-# JOB 4 - DOCKER PUSH (Conditional)
-# =============================================================================
-# Purpose : Authenticate to GitHub Container Registry (GHCR) and push the
-#           three verified Docker images so they are available for deployment.
-#
-# Condition (if:) - Only runs when:
-#   a) The event is a direct push to main/master (NOT a pull request), AND
-#   b) The docker-build job passed.
-#
-# Why conditional?
-#   PRs should build and test images to catch errors, but should NOT push them
-#   to the registry — the code has not been reviewed or merged yet.
-#
-# needs: docker-build  - Requires Job 3 to succeed first.
-# =============================================================================
   docker-push:
     name: "Docker - Push Images to GHCR"
     runs-on: ubuntu-latest
     needs: docker-build
-
-    # Only push on direct commits to main/master; skip on pull_requests.
     if: |
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-
-    # Permissions block:
-    # By default GitHub Actions tokens only have READ permissions.
-    # packages: write is required to push images to GHCR.
-    # contents: read  is required by actions/checkout.
     permissions:
       contents: read
       packages: write
-
     steps:
-
-      # -------------------------------------------------------------------------
-      # STEP 4.1 - Checkout
-      # -------------------------------------------------------------------------
       - name: "Checkout Repository"
         uses: actions/checkout@v4
 
-      # -------------------------------------------------------------------------
-      # STEP 4.2 - Set up Docker Buildx
-      # -------------------------------------------------------------------------
       - name: "Set Up Docker Buildx"
         uses: docker/setup-buildx-action@v3
         with:
           install: true
 
-      # -------------------------------------------------------------------------
-      # STEP 4.3 - Authenticate to GitHub Container Registry
-      # docker/login-action logs into GHCR using GitHub's built-in GITHUB_TOKEN.
-      # GITHUB_TOKEN is automatically created for every workflow run — no manual
-      # secret setup required for GHCR!
-      #
-      # username: github.actor           - The GitHub user who triggered the push
-      # password: secrets.GITHUB_TOKEN   - Auto-generated, single-run token
-      # -------------------------------------------------------------------------
       - name: "Authenticate to GitHub Container Registry (GHCR)"
         uses: docker/login-action@v3
         with:
@@ -666,22 +234,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # -------------------------------------------------------------------------
-      # STEP 4.4 - Generate OCI Image Metadata for Backend
-      # docker/metadata-action computes image tags and labels following OCI and
-      # Docker Hub conventions automatically.
-      #
-      # Tags generated:
-      #   ghcr.io/<owner>/chatbot-backend:main        (branch name)
-      #   ghcr.io/<owner>/chatbot-backend:sha-<short> (git SHA)
-      #   ghcr.io/<owner>/chatbot-backend:latest      (on default branch only)
-      #
-      # OCI Labels added automatically:
-      #   org.opencontainers.image.source   - GitHub repo URL
-      #   org.opencontainers.image.revision - Full git SHA
-      #   org.opencontainers.image.created  - ISO timestamp
-      # -------------------------------------------------------------------------
-      - name: "Generate Backend Image Metadata (OCI Labels + Tags)"
+      - name: "Generate Backend Image Metadata"
         id: backend-meta
         uses: docker/metadata-action@v5
         with:
@@ -691,7 +244,7 @@ jobs:
             type=sha,prefix=sha-,format=short
             type=raw,value=latest,enable={{is_default_branch}}
 
-      - name: "Generate Frontend Image Metadata (OCI Labels + Tags)"
+      - name: "Generate Frontend Image Metadata"
         id: frontend-meta
         uses: docker/metadata-action@v5
         with:
@@ -701,7 +254,7 @@ jobs:
             type=sha,prefix=sha-,format=short
             type=raw,value=latest,enable={{is_default_branch}}
 
-      - name: "Generate Nginx Image Metadata (OCI Labels + Tags)"
+      - name: "Generate Nginx Image Metadata"
         id: nginx-meta
         uses: docker/metadata-action@v5
         with:
@@ -711,12 +264,6 @@ jobs:
             type=sha,prefix=sha-,format=short
             type=raw,value=latest,enable={{is_default_branch}}
 
-      # -------------------------------------------------------------------------
-      # STEP 4.5 - Build & Push Backend Image
-      # push: true actually pushes to GHCR (unlike Job 3 where push: false).
-      # We rebuild here so BuildKit can export updated layer cache.
-      # The GitHub Actions cache makes this rebuild very fast (mostly cached layers).
-      # -------------------------------------------------------------------------
       - name: "Build & Push Backend Image to GHCR"
         uses: docker/build-push-action@v6
         with:
@@ -728,9 +275,6 @@ jobs:
           cache-from: type=gha,scope=backend
           cache-to:   type=gha,scope=backend,mode=max
 
-      # -------------------------------------------------------------------------
-      # STEP 4.6 - Build & Push Frontend Image
-      # -------------------------------------------------------------------------
       - name: "Build & Push Frontend Image to GHCR"
         uses: docker/build-push-action@v6
         with:
@@ -744,9 +288,6 @@ jobs:
           cache-from: type=gha,scope=frontend
           cache-to:   type=gha,scope=frontend,mode=max
 
-      # -------------------------------------------------------------------------
-      # STEP 4.7 - Build & Push Nginx Image
-      # -------------------------------------------------------------------------
       - name: "Build & Push Nginx Image to GHCR"
         uses: docker/build-push-action@v6
         with:
@@ -758,72 +299,26 @@ jobs:
           cache-from: type=gha,scope=nginx
           cache-to:   type=gha,scope=nginx,mode=max
 
-      # -------------------------------------------------------------------------
-      # STEP 4.8 - Print Registry URLs
-      # Summarises all pushed image tags in the CI log for easy reference.
-      # -------------------------------------------------------------------------
       - name: "Print Published Image Registry URLs"
         run: |
-          echo "=================================================================="
-          echo "  Images pushed to GitHub Container Registry (GHCR)"
-          echo "=================================================================="
-          echo ""
-          echo "  Backend  image tags:"
-          echo "${{ steps.backend-meta.outputs.tags }}" | tr ',' '\n' | sed 's/^/    - /'
-          echo ""
-          echo "  Frontend image tags:"
-          echo "${{ steps.frontend-meta.outputs.tags }}" | tr ',' '\n' | sed 's/^/    - /'
-          echo ""
-          echo "  Nginx    image tags:"
-          echo "${{ steps.nginx-meta.outputs.tags }}" | tr ',' '\n' | sed 's/^/    - /'
-          echo ""
-          echo "  To pull locally:"
-          echo "    docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ env.BACKEND_IMAGE }}:latest"
-          echo "=================================================================="
+          echo "Backend  tags:"
+          echo "${{ steps.backend-meta.outputs.tags }}" | tr ',' '\n' | sed 's/^/  - /'
+          echo "Frontend tags:"
+          echo "${{ steps.frontend-meta.outputs.tags }}" | tr ',' '\n' | sed 's/^/  - /'
+          echo "Nginx    tags:"
+          echo "${{ steps.nginx-meta.outputs.tags }}" | tr ',' '\n' | sed 's/^/  - /'
 
-
-# =============================================================================
-# JOB 5 - DEPLOYMENT PREPARATION
-# =============================================================================
-# Purpose : Generate a deployment-ready summary with:
-#           - Image tags and registry URLs
-#           - A docker-compose override file for production (uses GHCR images)
-#           - GitHub Actions Job Summary (visible in Actions UI)
-#           - Step-by-step deployment instructions
-#
-# needs: [docker-build]  - Waits for images to be built and verified.
-# Runs on main pushes to produce a deployment checklist & production compose file.
-# =============================================================================
   deploy-prepare:
     name: "Deployment - Prepare Artifacts & Summary"
     runs-on: ubuntu-latest
     needs: [docker-build]
-
     if: |
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-
     steps:
-
-      # -------------------------------------------------------------------------
-      # STEP 5.1 - Checkout
-      # -------------------------------------------------------------------------
       - name: "Checkout Repository"
         uses: actions/checkout@v4
 
-      # -------------------------------------------------------------------------
-      # STEP 5.2 - Generate Production Docker-Compose Override File
-      # We create docker-compose.prod.yml that OVERRIDES docker-compose.yml.
-      # Usage:
-      #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-      #
-      # This pattern:
-      #   - Keeps docker-compose.yml as the canonical service definition.
-      #   - Applies prod-specific settings via override:
-      #       * GHCR images instead of local builds
-      #       * Resource limits (CPU + memory)
-      #       * restart: unless-stopped policy
-      # -------------------------------------------------------------------------
       - name: "Generate docker-compose.prod.yml Override"
         run: |
           SHORT_SHA="${GITHUB_SHA::8}"
@@ -832,22 +327,9 @@ jobs:
           TIMESTAMP=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 
           cat > docker-compose.prod.yml << COMPOSEFILE
-          # =================================================================
-          # docker-compose.prod.yml  Production Override
-          # Generated by GitHub Actions on ${TIMESTAMP}
-          # Commit : ${GITHUB_SHA}
-          # Branch : ${{ github.ref_name }}
-          # =================================================================
-          # Usage (on your production server):
-          #   docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
-          #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-          # =================================================================
           version: '3.8'
-
           services:
-
             backend:
-              # Use the pre-built GHCR image instead of building locally.
               image: ${REGISTRY}/${NS}/${{ env.BACKEND_IMAGE }}:sha-${SHORT_SHA}
               restart: unless-stopped
               deploy:
@@ -861,7 +343,6 @@ jobs:
               environment:
                 - ENVIRONMENT=production
                 - LOG_LEVEL=INFO
-
             frontend:
               image: ${REGISTRY}/${NS}/${{ env.FRONTEND_IMAGE }}:sha-${SHORT_SHA}
               restart: unless-stopped
@@ -870,7 +351,6 @@ jobs:
                   limits:
                     cpus: '0.5'
                     memory: 128M
-
             nginx:
               image: ${REGISTRY}/${NS}/${{ env.NGINX_IMAGE }}:sha-${SHORT_SHA}
               restart: unless-stopped
@@ -881,14 +361,6 @@ jobs:
                     memory: 64M
           COMPOSEFILE
 
-          echo "docker-compose.prod.yml generated successfully."
-          cat docker-compose.prod.yml
-
-      # -------------------------------------------------------------------------
-      # STEP 5.3 - Generate Deployment Checklist
-      # A Markdown checklist that confirms CI passed and lists exact deployment
-      # commands the team needs to run on the server.
-      # -------------------------------------------------------------------------
       - name: "Generate Deployment Checklist"
         run: |
           SHORT_SHA="${GITHUB_SHA::8}"
@@ -905,77 +377,12 @@ jobs:
           **Triggered by**: ${{ github.actor }}
           **Timestamp**   : ${TIMESTAMP}
 
-          ---
-
-          ## Pre-Deployment Verification (CI Passed)
-
-          - [x] Backend Pytest suite passed (health, chat, session tests)
-          - [x] Frontend Vite production build succeeded (React SPA compiled)
-          - [x] All 3 Docker images built and verified
-          - [x] Backend health endpoint returned HTTP 200 (smoke test)
-          - [x] docker-compose.yml configuration validated
-
-          ---
-
           ## Docker Images (Pull from GHCR)
-
           docker pull ${REGISTRY}/${NS}/${{ env.BACKEND_IMAGE }}:sha-${SHORT_SHA}
           docker pull ${REGISTRY}/${NS}/${{ env.FRONTEND_IMAGE }}:sha-${SHORT_SHA}
           docker pull ${REGISTRY}/${NS}/${{ env.NGINX_IMAGE }}:sha-${SHORT_SHA}
-
-          ---
-
-          ## Deployment Steps
-
-          ### 1. SSH into the production server
-          ssh user@your-server-ip
-
-          ### 2. Pull the latest code
-          git pull origin main
-
-          ### 3. Configure environment secrets (first time only)
-          cp .env.example .env
-          nano .env
-          # Set: GEMINI_API_KEY, DATABASE_URL, ALLOWED_ORIGINS
-
-          ### 4. Login to GHCR (first time only)
-          echo \$GITHUB_TOKEN | docker login ghcr.io -u YOUR_GITHUB_USERNAME --password-stdin
-
-          ### 5. Deploy with the production compose override
-          docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
-          docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --remove-orphans
-
-          ### 6. Verify services are healthy
-          docker compose ps
-          docker compose logs backend --tail=50
-          curl -f http://localhost/api/health
-
-          ### 7. Monitor dashboards
-          - App       : http://your-server-ip/
-          - API Health: http://your-server-ip/api/health
-          - Prometheus: http://your-server-ip:9090
-          - Grafana   : http://your-server-ip:3000 (admin / admin)
-
-          ---
-
-          ## Rollback
-
-          Replace sha-${SHORT_SHA} with the previous commit short SHA:
-
-          PREV_SHA=<previous-short-sha>
-          sed -i "s/sha-${SHORT_SHA}/sha-\${PREV_SHA}/g" docker-compose.prod.yml
-          docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-
           CHECKLIST
 
-          echo "Deployment checklist generated."
-
-      # -------------------------------------------------------------------------
-      # STEP 5.4 - Write GitHub Actions Job Summary
-      # GITHUB_STEP_SUMMARY is a special file. Anything written to it appears
-      # as a rich markdown panel on the Actions run summary page, giving the
-      # team a quick overview without digging through raw log lines.
-      # -------------------------------------------------------------------------
       - name: "Write GitHub Actions Job Summary"
         run: |
           SHORT_SHA="${GITHUB_SHA::8}"
@@ -992,15 +399,6 @@ jobs:
           | **Branch**  | \`${{ github.ref_name }}\` |
           | **Actor**   | ${{ github.actor }} |
 
-          ## CI Jobs Status
-
-          | Job | Status |
-          |-----|--------|
-          | Backend Tests (Pytest) | Passed |
-          | Frontend Build (Vite)  | Passed |
-          | Docker Image Build     | Passed |
-          | Docker Smoke Test      | Passed |
-
           ## Docker Images
 
           | Service  | GHCR Image |
@@ -1008,21 +406,8 @@ jobs:
           | Backend  | \`${REGISTRY}/${NS}/${{ env.BACKEND_IMAGE }}:sha-${SHORT_SHA}\` |
           | Frontend | \`${REGISTRY}/${NS}/${{ env.FRONTEND_IMAGE }}:sha-${SHORT_SHA}\` |
           | Nginx    | \`${REGISTRY}/${NS}/${{ env.NGINX_IMAGE }}:sha-${SHORT_SHA}\` |
-
-          ## Downloadable Artifacts
-
-          - **backend-test-results** - JUnit XML Pytest report
-          - **frontend-dist** - Compiled React SPA (dist/)
-          - **deployment-artifacts** - docker-compose.prod.yml + checklist
-
           SUMMARY
 
-      # -------------------------------------------------------------------------
-      # STEP 5.5 - Upload Deployment Artifacts
-      # Upload docker-compose.prod.yml and the checklist so the ops team can
-      # download them directly from the GitHub Actions run page.
-      # retention-days: 90 keeps them available for audit and rollback reference.
-      # -------------------------------------------------------------------------
       - name: "Upload Deployment Artifacts"
         uses: actions/upload-artifact@v4
         with:
@@ -1031,3 +416,40 @@ jobs:
             docker-compose.prod.yml
             deployment-checklist.md
           retention-days: 90
+
+  deploy:
+    name: "Deploy to Remote Host (optional)"
+    runs-on: ubuntu-latest
+    needs: [deploy-prepare]
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: "Download Deployment Artifact"
+        uses: actions/download-artifact@v4
+        with:
+          name: deployment-artifacts
+          path: deployment
+
+      - name: "Show Deployment Files"
+        run: |
+          cat deployment/deployment-checklist.md || true
+          cat deployment/docker-compose.prod.yml || true
+
+      - name: "Deploy via SSH (runs only if DEPLOY_HOST configured)"
+        if: env.DEPLOY_HOST != '' && env.SSH_PRIVATE_KEY != ''
+        uses: appleboy/ssh-action@v0.1.7
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER || 'ubuntu' }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          script: |
+            set -e
+            echo "Deploying on remote host..."
+            docker compose -f /path/to/docker-compose.yml -f /path/to/docker-compose.prod.yml pull
+            docker compose -f /path/to/docker-compose.yml -f /path/to/docker-compose.prod.yml up -d --remove-orphans
+            
