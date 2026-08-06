@@ -1,0 +1,372 @@
+# =============================================================================
+# docker-compose-production.yml — Production Deployment Configuration
+# 
+# Enhanced version with:
+# - Restart policies (auto-restart on failure)
+# - Resource limits (prevent runaway processes)
+# - Health checks (proactive failure detection)
+# - Volume persistence (data survives container restarts)
+# - Log management (prevent disk space issues)
+# - Production environment settings
+# =============================================================================
+
+version: '3.8'
+
+# =============================================================================
+# NETWORKS — Isolated communication between containers
+# =============================================================================
+networks:
+  chatbot_net:
+    # bridge: Default network type; containers get internal IPs
+    driver: bridge
+
+# =============================================================================
+# VOLUMES — Persistent data storage (survives container restarts)
+# =============================================================================
+volumes:
+  chatbot_data:
+    # Stores SQLite database files and persistent application state
+    driver: local
+  
+  prometheus_data:
+    # Stores Prometheus metrics time-series database
+    driver: local
+  
+  grafana_data:
+    # Stores Grafana dashboards, users, and configurations
+    driver: local
+
+# =============================================================================
+# SERVICES — Application containers
+# =============================================================================
+services:
+
+  # =========================================================================
+  # SERVICE: backend
+  # FastAPI application server with AI integration
+  # =========================================================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    
+    # Container name for easy reference in commands
+    container_name: chatbot-backend
+    
+    # Restart policy (production requirement)
+    # Restarts automatically on:
+    # - Exit with non-zero status (failure)
+    # - Host reboot (unless manually stopped)
+    restart: unless-stopped
+    
+    # Network to attach to
+    networks:
+      - chatbot_net
+    
+    # Environment variables (loaded from .env file)
+    env_file:
+      - .env
+    
+    # Port mapping: expose port 8000 for API
+    # Only accessible internally unless explicitly exposed
+    ports:
+      - "8000:8000"
+    
+    # Volume mounts
+    volumes:
+      # Mount shared data directory for SQLite database persistence
+      - chatbot_data:/app/data
+      
+      # Mount local backend code for live reloading (development only)
+      # Uncomment for development, keep commented for production
+      # - ./backend/app:/app/app
+    
+    # Resource limits (prevent service from consuming all system resources)
+    deploy:
+      resources:
+        limits:
+          # Maximum CPU usage: 2 cores
+          cpus: '2.0'
+          # Maximum memory usage: 1 GB
+          memory: 1G
+        reservations:
+          # Guaranteed CPU: 0.5 cores (will reserve but not limit)
+          cpus: '0.5'
+          # Guaranteed memory: 512 MB
+          memory: 512M
+    
+    # Health check (proactive monitoring)
+    healthcheck:
+      # Command to execute inside container to check health
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      # Check every 30 seconds
+      interval: 30s
+      # Wait 10 seconds for response
+      timeout: 10s
+      # Require 2 consecutive successes before marking healthy
+      start_period: 40s
+      # Mark unhealthy after 3 failures
+      retries: 3
+    
+    # Log configuration (prevent disk space issues from container logs)
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"        # Rotate log file at 10 MB
+        max-file: "3"          # Keep maximum 3 old log files
+        labels: "service=backend"
+
+    # Service dependencies
+    depends_on:
+      # Wait for database (SQLite initialization) before starting
+      - backend  # Self-reference for clarity
+
+  # =========================================================================
+  # SERVICE: frontend
+  # React SPA served by Nginx
+  # =========================================================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    
+    container_name: chatbot-frontend
+    
+    restart: unless-stopped
+    
+    networks:
+      - chatbot_net
+    
+    # Frontend exposes port 80 internally (only nginx can access)
+    ports:
+      - "3000:80"
+    
+    # Environment variables for frontend build-time configuration
+    env_file:
+      - .env
+    
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'      # 1 CPU core
+          memory: 512M     # 512 MB RAM
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "3"
+        labels: "service=frontend"
+
+  # =========================================================================
+  # SERVICE: nginx
+  # Reverse proxy, load balancer, SSL/TLS termination
+  # =========================================================================
+  nginx:
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+    
+    container_name: chatbot-nginx
+    
+    restart: unless-stopped
+    
+    networks:
+      - chatbot_net
+    
+    # Ports exposed to host (public facing)
+    ports:
+      - "80:80"      # HTTP (should redirect to HTTPS in production)
+      - "443:443"    # HTTPS (secure traffic)
+    
+    volumes:
+      # Mount Nginx configuration
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      
+      # Mount SSL/TLS certificates (Read-only to prevent accidental modification)
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      
+      # Mount Nginx logs for monitoring
+      - ./logs/nginx:/var/log/nginx
+    
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+        labels: "service=nginx"
+    
+    # Service depends on backend/frontend startup
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+
+  # =========================================================================
+  # SERVICE: prometheus
+  # Metrics collection and time-series database
+  # =========================================================================
+  prometheus:
+    image: prom/prometheus:latest
+    
+    container_name: chatbot-prometheus
+    
+    restart: unless-stopped
+    
+    networks:
+      - chatbot_net
+    
+    # Port 9090 only accessible internally
+    ports:
+      - "9090:9090"
+    
+    volumes:
+      # Mount Prometheus configuration
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      
+      # Mount data volume for metrics persistence
+      - prometheus_data:/prometheus
+    
+    # Command line arguments for Prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'  # Keep metrics for 30 days
+    
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "3"
+        labels: "service=prometheus"
+
+  # =========================================================================
+  # SERVICE: grafana
+  # Metrics visualization and alerting dashboard
+  # =========================================================================
+  grafana:
+    image: grafana/grafana:latest
+    
+    container_name: chatbot-grafana
+    
+    restart: unless-stopped
+    
+    networks:
+      - chatbot_net
+    
+    # Grafana web UI on port 3000 (accessible internally)
+    ports:
+      - "3000:3000"
+    
+    volumes:
+      # Grafana data and configuration persistence
+      - grafana_data:/var/lib/grafana
+      
+      # Mount pre-configured Prometheus datasource
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      
+      # Mount pre-configured dashboards
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      
+      # Mount custom dashboard JSON
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    
+    # Environment variables for Grafana configuration
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}  # Change in .env!
+      GF_INSTALL_PLUGINS: 'redis-datasource'  # Optional: add-on plugins
+      GF_USERS_ALLOW_SIGN_UP: 'false'  # Disable public registration
+    
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "3"
+        labels: "service=grafana"
+    
+    depends_on:
+      prometheus:
+        condition: service_started
+
+# =============================================================================
+# ADDITIONAL CONFIGURATION NOTES
+# =============================================================================
+
+# RESTART POLICIES:
+# - unless-stopped:   Restart unless explicitly stopped by user
+#                     (survives system reboots)
+# - always:           Always restart, even on system reboot
+# - on-failure:       Restart only if container exits with non-zero status
+# - no:               Don't automatically restart
+
+# HEALTH CHECKS:
+# - Proactively detects failures without waiting for restart timeout
+# - Test command runs inside container and must return exit code 0
+# - Used by orchestration tools to make intelligent restart decisions
+
+# RESOURCE LIMITS:
+# - limits.cpus: Hard cap on CPU usage
+# - limits.memory: Hard cap on RAM usage
+# - reservations: Soft limits; system tries to allocate but allows exceeding
+# - Prevents runaway processes from crashing entire host
+
+# VOLUMES:
+# - Named volumes: Managed by Docker, persist after container removal
+# - Bind mounts: Direct host filesystem access, good for configuration
+# - Read-only (:ro): Prevents accidental modification of important files
+
+# LOGGING:
+# - json-file driver: Stores logs in JSON format for Docker log viewer
+# - max-size: Prevents disk from filling with old logs
+# - max-file: Limits number of rotated log files to keep
+

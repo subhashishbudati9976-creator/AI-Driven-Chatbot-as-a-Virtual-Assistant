@@ -1,0 +1,224 @@
+# =============================================================================
+# Systemd Service Unit for Docker Compose Stack
+#
+# File Location: /etc/systemd/system/chatbot-docker.service
+#
+# Installation Instructions:
+# 1. Save this file as: sudo nano /etc/systemd/system/chatbot-docker.service
+# 2. Reload systemd: sudo systemctl daemon-reload
+# 3. Enable auto-start: sudo systemctl enable chatbot-docker.service
+# 4. Start service: sudo systemctl start chatbot-docker.service
+# 5. Check status: sudo systemctl status chatbot-docker.service
+# 6. View logs: sudo journalctl -u chatbot-docker.service -f
+# =============================================================================
+
+[Unit]
+# Human-readable description of the service
+Description=AI Chatbot Docker Compose Stack
+
+# Documentation (help reference)
+Documentation=man:docker-compose(1)
+
+# Service dependency: this service requires Docker to be running
+# After=: systemd starts Docker first, then waits before starting this service
+After=docker.service network-online.target
+
+# Requires=: if Docker fails, this service also stops
+# Wants=: like Requires but less strict (continues even if dependency fails)
+Requires=docker.service
+Wants=network-online.target
+
+# Condition: only start if systemd is in multi-user.target (standard server mode)
+ConditionPathExists=/opt/chatbot-app/docker-compose-production.yml
+
+# =============================================================================
+# SERVICE EXECUTION CONFIGURATION
+# =============================================================================
+[Service]
+
+# Service type:
+# oneshot: service runs once and exits (suitable for app startup/shutdown)
+# simple: service stays running in foreground
+# forking: service starts another process and exits (classic daemon)
+Type=oneshot
+
+# Keep service active even after ExecStart completes
+# Allows container restart loop managed by docker-compose restart policy
+RemainAfterExit=yes
+
+# Working directory (relative paths for commands are resolved from here)
+WorkingDirectory=/opt/chatbot-app
+
+# Environment file to load (defines variables like GEMINI_API_KEY)
+# Loaded into systemd environment before executing commands
+EnvironmentFile=/opt/chatbot-app/.env
+
+# Optional: additional environment variables hardcoded
+# Environment="HOME=/root"
+# Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
+
+# User to run service as (root has access to Docker socket)
+# Recommendation: use root or a docker-enabled user
+User=root
+
+# Group to run service as
+Group=docker
+
+# Security: restart service on failure
+Restart=on-failure
+
+# Restart delay (wait 10 seconds before restarting after failure)
+RestartSec=10s
+
+# Maximum restart attempts (stop trying after 5 failures)
+StartLimitBurst=5
+
+# Reset restart counter after 60 seconds (allows fresh attempt after interval)
+StartLimitIntervalSec=60s
+
+# Standard output/error handling
+StandardOutput=journal
+StandardError=journal
+
+# Systemd journal log level tags
+SyslogIdentifier=chatbot-docker
+
+# =============================================================================
+# STARTUP COMMAND
+# =============================================================================
+# ExecStart: command to start the service
+# Runs docker-compose up with production configuration
+# 
+# Command breakdown:
+# /usr/bin/docker-compose: full path to docker-compose executable
+# -f docker-compose-production.yml: use production config (not default)
+# up: start all services defined in compose file
+# -d: detached mode (runs in background)
+# --no-color: disable colored output (cleaner logs)
+# 
+# Full path prevents PATH variable issues in systemd
+ExecStart=/usr/bin/docker-compose -f /opt/chatbot-app/docker-compose-production.yml up -d --no-color
+
+# =============================================================================
+# SHUTDOWN COMMAND
+# =============================================================================
+# ExecStop: command to gracefully stop the service
+# Runs docker-compose down to stop and remove containers
+# 
+# Command breakdown:
+# down: stop and remove containers (but preserve volumes/networks)
+# --remove-orphans: also remove any orphaned containers
+# --timeout=30: wait max 30 seconds for graceful shutdown
+# 
+# If service doesn't stop gracefully within TimeoutStopSec,
+# systemd forcefully kills remaining processes
+ExecStop=/usr/bin/docker-compose -f /opt/chatbot-app/docker-compose-production.yml down --remove-orphans --timeout=30s
+
+# =============================================================================
+# TIMEOUT CONFIGURATION
+# =============================================================================
+
+# Time to wait for service to start (seconds)
+# If ExecStart doesn't complete within this time, service is marked failed
+# Increase if containers take long time to initialize (e.g., large builds)
+TimeoutStartSec=300s
+
+# Time to wait for service to stop (seconds)
+# If ExecStop doesn't complete within this time, systemd kills process
+# Ensure containers have time for graceful shutdown and cleanup
+TimeoutStopSec=30s
+
+# Time systemd waits before stopping service on critical error
+TimeoutAbortSec=30s
+
+# =============================================================================
+# PROCESS CONTROL
+# =============================================================================
+
+# Kill mode: how to stop service if graceful shutdown fails
+# mixed: send SIGTERM to main process, SIGKILL to child processes
+# control-group: send SIGKILL to all processes in cgroup (faster)
+KillMode=control-group
+
+# Signal to send for stopping
+KillSignal=SIGTERM
+
+# Send SIGKILL after TimeoutStopSec expires (force termination)
+KillSignal=SIGKILL
+
+# =============================================================================
+# LOGGING & MONITORING
+# =============================================================================
+
+# Systemd journal capture (stores service output in systemd logs)
+StandardOutput=journal
+StandardError=journal
+
+# Syslog identifier (tag for filtering logs)
+SyslogIdentifier=chatbot-docker
+
+# Log level
+SyslogFacility=local0
+
+# =============================================================================
+# INSTALLATION & AUTO-START
+# =============================================================================
+[Install]
+
+# Target to include this service in
+# multi-user.target: standard server mode (no GUI)
+# Services with WantedBy=multi-user.target auto-start on boot
+WantedBy=multi-user.target
+
+# Also allow manual start without boot target
+# (systemctl enable/disable still works)
+DefaultInstance=
+
+# =============================================================================
+# SYSTEMD COMMANDS REFERENCE
+# =============================================================================
+#
+# Enable auto-start on system boot:
+# sudo systemctl enable chatbot-docker.service
+#
+# Start service immediately:
+# sudo systemctl start chatbot-docker.service
+#
+# Stop service:
+# sudo systemctl stop chatbot-docker.service
+#
+# Restart service:
+# sudo systemctl restart chatbot-docker.service
+#
+# Check service status:
+# sudo systemctl status chatbot-docker.service
+#
+# View live logs:
+# sudo journalctl -u chatbot-docker.service -f
+#
+# View last 100 lines of logs:
+# sudo journalctl -u chatbot-docker.service -n 100
+#
+# View logs since last boot:
+# sudo journalctl -u chatbot-docker.service -b
+#
+# Disable auto-start:
+# sudo systemctl disable chatbot-docker.service
+#
+# Reload systemd configuration after editing:
+# sudo systemctl daemon-reload
+#
+# Check if service enabled:
+# sudo systemctl is-enabled chatbot-docker.service
+#
+# Check if service running:
+# sudo systemctl is-active chatbot-docker.service
+#
+# View service file:
+# sudo systemctl cat chatbot-docker.service
+#
+# Edit service file:
+# sudo systemctl edit --full chatbot-docker.service
+#
+# =============================================================================
+
