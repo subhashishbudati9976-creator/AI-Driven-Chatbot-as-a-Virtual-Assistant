@@ -119,7 +119,7 @@ EXPOSE 80
 #                                        Returns 0 on HTTP 2xx/3xx, non-zero on error.
 #   We use wget (pre-installed on Alpine) instead of curl to avoid an extra package.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget --quiet --tries=1 --spider http://localhost/ || exit 1
+    CMD wget --quiet --tries=1 --spider http://127.0.0.1/ || exit 1
 
 # CMD  —  Run Nginx in the foreground.
 #   `nginx -g "daemon off;"`  →  By default Nginx forks itself into the background

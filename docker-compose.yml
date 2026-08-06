@@ -63,6 +63,9 @@ services:
     #                  unless-stopped (like always, but respects manual stops).
     restart: always
 
+    ports:
+      - "8000:8000"
+
     # env_file  —  Load environment variables from a file on the HOST into the container.
     #   Variables in this file override the defaults in the Docker image.
     #   The .env file at the repo root contains GEMINI_API_KEY and other secrets.
@@ -138,6 +141,9 @@ services:
     container_name: chatbot_frontend
     restart: always
 
+    ports:
+      - "3001:80"
+
     networks:
       - chatbot_net
 
@@ -151,10 +157,10 @@ services:
         condition: service_healthy
 
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/"]
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1/"]
       interval: 30s
       timeout: 5s
-      start_period: 10s
+      start_period: 30s
       retries: 3
 
 
@@ -270,7 +276,7 @@ services:
       - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
 
       # dashboards/json/  →  The actual dashboard JSON definition files.
-      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards/json:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
 
       # Named volume  →  Grafana stores its SQLite database (user sessions, plugins,
       #                   alert state) in /var/lib/grafana.  Persisting it means
@@ -286,8 +292,7 @@ services:
     # depends_on  —  Start Grafana only after Prometheus is running so that
     #   the Prometheus data source connection succeeds on first boot.
     depends_on:
-      - prometheus
-
+      - prometheus 
 
 # =============================================================================
 # NETWORKS  —  Define custom Docker networks.
