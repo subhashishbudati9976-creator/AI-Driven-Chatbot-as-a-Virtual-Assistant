@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./chatbot.db"
 
     # Google Gemini AI settings
-    GEMINI_API_KEY: str = ""
+    GEMINI_API_KEY: str
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
 
     # Prometheus telemetry flag

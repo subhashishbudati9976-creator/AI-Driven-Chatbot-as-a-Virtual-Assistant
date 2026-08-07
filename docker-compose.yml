@@ -27,7 +27,6 @@
 # version  —  The Compose file format version.
 #   '3.8' is stable and widely supported.  It supports all features we need:
 #   named networks, named volumes, healthcheck conditions, build args, etc.
-version: '3.8'
 
 # =============================================================================
 # SERVICES  —  Each service = one Docker container (or a group of replicas).
