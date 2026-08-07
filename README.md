@@ -1,4 +1,4 @@
-# Deployment of an AI-Driven Chatbot as a Virtual Assistant Using DevOps
+# 🤖 Deployment of an AI-Driven Chatbot as a Virtual Assistant Using DevOps
 
 > **Academic Course Project**: B.Tech 3rd Year DevOps Course  
 > **Topic**: Containerized Full-Stack AI Chatbot with Observability, CI/CD Pipeline, and Reverse Proxy Deployment.
@@ -7,24 +7,25 @@
 
 ## 📌 Project Overview
 
-This repository contains a full-stack, AI-powered Virtual Assistant Chatbot system integrated with an end-to-end DevOps workflow. The system combines modern frontend web technology, asynchronous backend REST APIs, integration with Google's Gemini LLM engine, relational conversation storage, container orchestration, reverse proxy load distribution, continuous integration, and real-time operational telemetry monitoring.
+This repository houses a production-ready, full-stack **AI-Driven Virtual Assistant Chatbot** integrated with an end-to-end **DevOps Architecture**. The system combines a responsive modern web UI, asynchronous Python FastAPI REST APIs, Google's Gemini LLM (`gemini-3.5-flash-lite`), relational session and conversation history persistence, multi-stage Docker containerization, Nginx reverse proxy load routing, GitHub Actions CI/CD automation, and real-time operational telemetry using Prometheus and Grafana.
 
 ---
 
 ## 🚀 Key Features
 
-### Application Features
-- **Modern User Interface**: Responsive React (Vite) interface styled with Tailwind CSS, supporting typing indicators, dark/light aesthetics, and dynamic chat bubbles.
-- **AI-Driven Conversational Intelligence**: Integrated with **Google Gemini API** (`gemini-3.5-flash-lite`) for real-time natural language responses.
-- **Session & History Management**: Relational persistence of user sessions and chat logs using **SQLite** (ORM via **SQLAlchemy**).
-- **Asynchronous REST API**: Fast, typed RESTful architecture powered by **FastAPI** and **Pydantic**.
+### 💻 Application Features
+- **Modern Responsive UI**: Built with React 18, Vite, and Tailwind CSS featuring dark/light aesthetic modes, real-time typing indicators, markdown output rendering, and dynamic chat bubbles.
+- **AI Conversational Engine**: Powered by Google Gemini AI API (`gemini-3.5-flash-lite`) via `google-genai` SDK with fallback error handling.
+- **Session & Chat History Persistence**: Relational persistence of sessions and messages using SQLite ORM (SQLAlchemy) with clean Pydantic data schemas.
+- **Asynchronous REST API**: Fast, typed API built with FastAPI and Uvicorn featuring interactive Swagger OpenAPI documentation (`/docs`).
 
-### DevOps & Infrastructure Features
-- **Containerization**: Multi-stage Dockerfiles for both Frontend (Vite -> Nginx) and Backend (FastAPI Python).
-- **Container Orchestration**: Production-ready `docker-compose.yml` for unified cluster bring-up.
-- **Reverse Proxy**: Nginx ingress server handling frontend routing and `/api` proxying with CORS isolation.
-- **Automated CI/CD Pipeline**: GitHub Actions workflow testing code, running linter checks, and validating Docker builds.
-- **Observability & Telemetry**: Integrated **Prometheus** metrics exporter and **Grafana** visualization dashboard.
+### 🛠️ DevOps & Infrastructure Features
+- **Multi-Stage Docker Containerization**: Optimized multi-stage Docker builds for minimal footprint and enhanced security (non-root users).
+- **Container Orchestration**: `docker-compose.yml` (development/testing) and `docker-compose-production.yml` for single-command cluster orchestration.
+- **Nginx Ingress Proxy**: High-performance reverse proxy routing `/` to the frontend and `/api` to the backend with CORS isolation and health checks.
+- **Automated CI/CD Pipeline**: GitHub Actions workflow (`ci-cd.yml`) automating linting, unit testing (pytest), frontend validation, and multi-architecture Docker image builds.
+- **Telemetry & Monitoring**: Prometheus metrics exporter integrated into FastAPI backend, paired with Grafana dashboards for monitoring request latency, CPU/memory, active sessions, and API error rates.
+- **Automated Production Deployment**: Modular deployment script (`deploy.sh`) and systemd service unit (`chatbot-docker.service`) for automated host server provisioning.
 
 ---
 
@@ -32,59 +33,140 @@ This repository contains a full-stack, AI-powered Virtual Assistant Chatbot syst
 
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
-| **Frontend** | React, Vite, Tailwind CSS | High-performance SPA with modern UI |
-| **Backend** | Python 3.11, FastAPI, Uvicorn | Async web framework for REST API |
-| **AI Model** | Google Gemini API (`google-genai`) | Virtual Assistant intelligence |
-| **Database** | SQLite + SQLAlchemy ORM | Local persistence with easy upgrade path |
-| **Proxy** | Nginx | Reverse proxy & web server |
-| **Containers**| Docker, Docker Compose | Microservices isolation & execution |
+| **Frontend** | React 18, Vite, Tailwind CSS | Single Page Application with dynamic chat UI |
+| **Backend** | Python 3.11, FastAPI, Uvicorn | High-performance asynchronous REST API engine |
+| **AI Engine** | Google Gemini API (`google-genai`) | Virtual Assistant natural language intelligence |
+| **Database** | SQLite + SQLAlchemy ORM | Persistent session & conversation storage |
+| **Reverse Proxy** | Nginx | Ingress proxy, rate limiting, and route orchestration |
+| **Containerization** | Docker, Docker Compose | Microservice isolation and cluster orchestration |
 | **CI/CD** | GitHub Actions | Automated build, test, and container packaging |
-| **Monitoring**| Prometheus, Grafana | App performance metrics & visualization |
+| **Observability** | Prometheus, Grafana | App performance telemetry, metrics collection & dashboards |
+| **Deployment** | Systemd, Bash Scripts | Production server daemon management & zero-downtime script |
 
 ---
 
-## 📁 Repository Structure
+## 📂 Repository Structure
 
 ```text
 .
-├── .github/workflows/ci-cd.yml # Continuous Integration / Deployment pipeline
-├── backend/                    # FastAPI application, DB models, Gemini API service
-├── frontend/                   # React + Vite + Tailwind CSS frontend application
-├── nginx/                      # Nginx reverse proxy configuration & container build
-├── monitoring/                 # Prometheus scrape configs & Grafana dashboards
-├── .env.example                # Template environment configuration
-├── .gitignore                  # Ignored paths and secrets
-├── docker-compose.yml          # Multi-container orchestration definition
-└── README.md                   # Project documentation
+├── .github/
+│   └── workflows/
+│       └── ci-cd.yml             # GitHub Actions CI/CD Pipeline
+├── backend/                      # Python FastAPI application
+│   ├── app/
+│   │   ├── api/                  # REST API routes (chat, sessions, health, metrics)
+│   │   ├── core/                 # App configuration & Gemini AI client setup
+│   │   ├── db/                   # SQLAlchemy database models & connection session
+│   │   ├── services/             # Gemini AI prompt management service
+│   │   └── main.py               # FastAPI entrypoint & middleware setup
+│   ├── tests/                    # Backend pytest suite
+│   ├── Dockerfile                # Multi-stage Python backend Dockerfile
+│   └── requirements.txt          # Python dependencies
+├── frontend/                     # React + Vite frontend application
+│   ├── src/                      # Chat components, state hooks, and API client
+│   ├── Dockerfile                # Multi-stage Vite -> Nginx frontend Dockerfile
+│   └── package.json              # Node.js dependencies
+├── nginx/                        # Nginx reverse proxy configuration
+│   ├── nginx.conf                # Ingress routing rules & proxy headers
+│   └── Dockerfile                # Custom Nginx ingress container
+├── monitoring/                   # Observability stack configuration
+│   ├── prometheus/               # Prometheus configuration (prometheus.yml)
+│   └── grafana/                  # Grafana provisioning & dashboard definitions
+├── .env.example                  # Template environment variables configuration
+├── chatbot-docker.service        # Systemd daemon service file for production host
+├── deploy.sh                     # Automated Ubuntu server deployment script
+├── docker-compose.yml            # Multi-container orchestration (Dev/Test)
+├── docker-compose-production.yml # Multi-container orchestration (Production)
+└── README.md                     # Project documentation
 ```
+
+---
+
+## 🔗 Key API Endpoints
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Service status and Gemini connectivity check |
+| `POST` | `/api/chat` | Send prompt to Virtual Assistant and receive response |
+| `GET` | `/api/sessions` | List active chat sessions |
+| `GET` | `/api/sessions/{session_id}` | Retrieve chat history for specific session |
+| `POST` | `/api/sessions` | Create a new conversation session |
+| `DELETE` | `/api/sessions/{session_id}` | Delete a chat session |
+| `GET` | `/metrics` | Prometheus operational & telemetry metrics |
 
 ---
 
 ## 📖 Phase Execution Roadmap
 
 - [x] **Phase 1: Project Planning, Architecture & Folder Structure Initialization**
-- [ ] **Phase 2: Backend Development (FastAPI, SQLite, Gemini API Integration, Unit Tests)**
-- [ ] **Phase 3: Frontend Development (React + Vite, Tailwind CSS, Chat UI, API Integration)**
-- [ ] **Phase 4: Dockerization & Nginx Reverse Proxy Setup**
-- [ ] **Phase 5: DevOps Telemetry & Monitoring (Prometheus Metrics & Grafana Dashboards)**
-- [ ] **Phase 6: GitHub Actions CI/CD Pipeline & Cloud Deployment Setup**
+- [x] **Phase 2: Backend Development (FastAPI, SQLite, Gemini API Integration, Unit Tests)**
+- [x] **Phase 3: Frontend Development (React + Vite, Tailwind CSS, Chat UI, API Integration)**
+- [x] **Phase 4: Dockerization & Nginx Reverse Proxy Setup**
+- [x] **Phase 5: DevOps Telemetry & Monitoring (Prometheus Metrics & Grafana Dashboards)**
+- [x] **Phase 6: GitHub Actions CI/CD Pipeline & Cloud Deployment Setup**
 
 ---
 
-## 🔑 Getting Started (Development Setup)
+## ⚙️ Getting Started
 
-1. **Clone the repository:**
-   ```bash
-   git clone <repository-url>
-   cd <repository-folder>
-   ```
+### 1. Prerequisites
+- [Docker & Docker Compose](https://docs.docker.com/get-docker/) installed
+- [Google Gemini API Key](https://aistudio.google.com/)
 
-2. **Set up Environment Variables:**
-   ```bash
-   cp .env.example .env
-   ```
-   *Edit `.env` to include your `GEMINI_API_KEY` from Google AI Studio.*
+### 2. Environment Configuration
+Clone the repository and copy the sample environment file:
+```bash
+cp .env.example .env
+```
+Edit `.env` and set your API key:
+```env
+GEMINI_API_KEY=your_actual_gemini_api_key_here
+GEMINI_MODEL=gemini-3.5-flash-lite
+```
 
-3. **Execution Options:**
-   - **Local Development**: Run backend with `uvicorn` and frontend with `npm run dev`.
-   - **Docker Compose (Recommended)**: `docker-compose up --build`
+### 3. Launching with Docker Compose (Recommended)
+Build and start all microservices (Frontend, Backend, Nginx, Prometheus, Grafana):
+```bash
+docker-compose up --build -d
+```
+
+Access services locally at:
+- **Application Web UI (via Nginx Ingress)**: [http://localhost](http://localhost)
+- **FastAPI OpenAPI Documentation**: [http://localhost:8000/docs](http://localhost:8000/docs) or [http://localhost/api/docs](http://localhost/api/docs)
+- **Prometheus Telemetry**: [http://localhost:9090](http://localhost:9090)
+- **Grafana Monitoring Dashboard**: [http://localhost:3000](http://localhost:3000) (Default credentials: `admin` / `admin`)
+
+---
+
+## 🚀 Production Deployment (Ubuntu Server)
+
+For automated single-script deployment on an Ubuntu server:
+```bash
+chmod +x deploy.sh
+./deploy.sh
+```
+
+To manage the background container stack with `systemd`:
+```bash
+sudo systemctl start chatbot-docker
+sudo systemctl status chatbot-docker
+```
+
+---
+
+## 🧪 Testing & Verification
+
+Run backend unit tests locally:
+```bash
+cd backend
+python -m venv venv
+source venv/bin/activate  # On Windows: venv\Scripts\activate
+pip install -r requirements.txt
+pytest
+```
+
+---
+
+## 📄 License & Course Information
+Developed as part of the **B.Tech 3rd Year DevOps Course** curriculum.
+
