@@ -8,7 +8,6 @@
 ## 📌 Project Overview
 
 This repository contains a full-stack, AI-powered Virtual Assistant Chatbot system integrated with an end-to-end DevOps workflow. The system combines modern frontend web technology, asynchronous backend REST APIs, integration with Google's Gemini LLM engine, relational conversation storage, container orchestration, reverse proxy load distribution, continuous integration, and real-time operational telemetry monitoring.
-
 ---
 
 ## 🚀 Key Features
